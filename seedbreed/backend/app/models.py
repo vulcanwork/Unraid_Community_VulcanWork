@@ -55,6 +55,16 @@ class PlantSex(str, enum.Enum):
     hermaphrodite = "hermaphrodite"
 
 
+# ---------- App bookkeeping ----------
+
+class AppMeta(Base):
+    """Small key/value store for one-time app state (e.g. examples seeded)."""
+    __tablename__ = "app_meta"
+
+    key = Column(String, primary_key=True)
+    value = Column(String, nullable=True)
+
+
 # ---------- Core entities ----------
 
 class Strain(Base):

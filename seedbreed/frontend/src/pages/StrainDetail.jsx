@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import LoadFailed from '../components/LoadFailed.jsx';
+import DeleteButton from '../components/DeleteButton.jsx';
 
 export default function StrainDetail() {
   const { id } = useParams();
@@ -9,6 +10,10 @@ export default function StrainDetail() {
   const [lineage, setLineage] = useState(null);
   const [seeds, setSeeds] = useState([]);
   const [loadError, setLoadError] = useState(null);
+  const navigate = useNavigate();
+
+  const loadSeeds = () => api.get('/api/seeds')
+    .then((all) => setSeeds(all.filter((s) => s.strain_id === parseInt(id))));
 
   useEffect(() => {
     // Caught, or a deleted strain leaves the page on "Loading…" for good.
@@ -16,7 +21,7 @@ export default function StrainDetail() {
     Promise.all([
       api.get(`/api/strains/${id}`).then(setStrain),
       api.get(`/api/strains/${id}/lineage`).then(setLineage),
-      api.get('/api/seeds').then((all) => setSeeds(all.filter((s) => s.strain_id === parseInt(id)))),
+      loadSeeds(),
     ]).catch(setLoadError);
   }, [id]);
 
@@ -29,7 +34,14 @@ export default function StrainDetail() {
         <div className="eyebrow">
           <Link to="/strains" style={{ color: 'inherit' }}>← All strains</Link>
         </div>
-        <h1>{strain.name}</h1>
+        <div className="flex-between">
+          <h1>{strain.name}</h1>
+          <DeleteButton
+            path={`/api/strains/${strain.id}`}
+            label={strain.name}
+            onDeleted={() => navigate('/strains')}
+          />
+        </div>
         <div className="mono small muted">
           {strain.type || 'unknown type'}
           {strain.breeder ? ` · ${strain.breeder}` : ''}
@@ -70,6 +82,13 @@ export default function StrainDetail() {
                       {s.source_label ? ` · ${s.source_label}` : ''}
                     </div>
                     {s.notes && <div className="small mt-2">{s.notes}</div>}
+                  </div>
+                  <div className="row-actions">
+                    <DeleteButton
+                      path={`/api/seeds/${s.id}`}
+                      label={`${strain.name} seed batch`}
+                      onDeleted={loadSeeds}
+                    />
                   </div>
                 </div>
               ))}
