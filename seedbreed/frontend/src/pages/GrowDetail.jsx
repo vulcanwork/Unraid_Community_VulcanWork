@@ -527,6 +527,18 @@ function PlantModal({ grow, group, existing, strains, plantsInGroup, onClose, on
   const [files, setFiles] = useState([]);
   const [photos, setPhotos] = useState(existing?.photos || []);
   const [busy, setBusy] = useState(false);
+  const [seeds, setSeeds] = useState(null);
+
+  // A new plant uses one seed from the strain's oldest batch that has any left.
+  useEffect(() => {
+    if (isEdit) return;
+    api.get('/api/seeds').then(setSeeds).catch(() => setSeeds(null));
+  }, [isEdit]);
+  const seedsLeft = (!isEdit && seeds && form.strain_id)
+    ? seeds
+        .filter((s) => s.strain_id === parseInt(form.strain_id))
+        .reduce((n, s) => n + (s.seeds_remaining || 0), 0)
+    : null;
 
   // Block creating a 5th plant before hitting the server.
   const groupFull = !isEdit && plantsInGroup.length >= MAX_PLANTS_PER_GROUP;
@@ -588,6 +600,13 @@ function PlantModal({ grow, group, existing, strains, plantsInGroup, onClose, on
               <option value="">— Select strain —</option>
               {strains.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
+            {seedsLeft != null && (
+              <p className="small muted" style={{ margin: '6px 0 0' }}>
+                {seedsLeft > 0
+                  ? `Uses 1 seed from this strain's batches (${seedsLeft} left).`
+                  : 'No seeds left for this strain; the plant is added without using one.'}
+              </p>
+            )}
           </div>
         </div>
 

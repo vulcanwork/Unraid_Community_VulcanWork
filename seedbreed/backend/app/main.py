@@ -467,6 +467,33 @@ def _plant_to_out(plant: models.Plant) -> schemas.PlantOut:
     return schemas.PlantOut(**data)
 
 
+def _draw_seed(
+    db: Session, seed_id: Optional[int], strain_id: Optional[int]
+) -> Optional[models.Seed]:
+    """Take one seed for a new plant, lowering that batch's seeds_remaining.
+
+    An explicit seed_id uses that batch. Otherwise, with only a strain, the
+    oldest batch of that strain that still has seeds is used. With no batch
+    left (a clone, or seeds you never logged) the plant is created without one.
+    """
+    if seed_id is not None:
+        seed = db.get(models.Seed, seed_id)
+        if seed is None:
+            raise HTTPException(400, "Unknown seed_id")
+    elif strain_id is not None:
+        seed = (
+            db.query(models.Seed)
+            .filter(models.Seed.strain_id == strain_id, models.Seed.seeds_remaining > 0)
+            .order_by(models.Seed.acquired_date.is_(None), models.Seed.acquired_date, models.Seed.id)
+            .first()
+        )
+    else:
+        return None
+    if seed is not None and seed.seeds_remaining:
+        seed.seeds_remaining -= 1
+    return seed
+
+
 def _assert_group_has_room(db: Session, group_id: Optional[int], exclude_plant_id: Optional[int] = None):
     """Enforce the max-4-plants-per-group rule."""
     if group_id is None:
@@ -491,7 +518,11 @@ def create_plant(payload: schemas.PlantCreate, db: Session = Depends(get_db)):
     if payload.strain_id is not None and not db.get(models.Strain, payload.strain_id):
         raise HTTPException(400, "Unknown strain_id")
     _assert_group_has_room(db, payload.group_id)
-    plant = models.Plant(**payload.model_dump())
+    data = payload.model_dump()
+    seed = _draw_seed(db, data.get("seed_id"), data.get("strain_id"))
+    if seed is not None:
+        data["seed_id"] = seed.id
+    plant = models.Plant(**data)
     db.add(plant)
     db.commit()
     db.refresh(plant)

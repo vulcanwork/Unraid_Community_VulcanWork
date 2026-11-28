@@ -35,7 +35,10 @@ alongside it under supervisord). Data lives in two host paths — `/data` and
 
 A fresh install seeds one example grow (two strains, two comparison groups,
 four plants) so the UI isn't empty on first boot. Edit or delete it once
-you're logging your own.
+you're logging your own. The examples are added only once, on an empty
+database, so anything you delete stays deleted across restarts and updates.
+To bring them back on purpose, run
+`docker exec -it seedbreed python -m app.seed_data --force`.
 
 ## Deleting things
 
