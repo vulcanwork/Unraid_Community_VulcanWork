@@ -1,36 +1,22 @@
 import { useMemo, useState } from 'react';
+import {
+  DEFAULT_VEG_WEEKS, FLOWER_LIGHT_HOURS, MAX_VEG_WEEKS, MIN_VEG_WEEKS, VEG_LIGHT_HOURS,
+  buildWeeks, fmtTime, isVegWeeks, lightsOnAt, parseTime,
+} from '../growPlan';
 
-// Ported from the "Garage Tent Grow Schedule" spreadsheet: a 9-week veg,
-// then 12/12 with a harvest window between flower day 55 and 65. Every date
-// hangs off the day the seeds popped, which is the one input on this page.
+// Every date hangs off the day the seeds popped and the number of weeks before
+// the flip; lights-on times are worked back from the lights-off times.
 
 const STORAGE_KEY = 'seedbreed.growSchedule.seedPopped';
-const VEG_WEEKS = 9;
+const VEG_WEEKS_KEY = 'seedbreed.growSchedule.vegWeeks';
+const VEG_OFF_KEY = 'seedbreed.growSchedule.vegLightsOff';
+const FLOWER_OFF_KEY = 'seedbreed.growSchedule.flowerLightsOff';
+const DEFAULT_VEG_OFF = '12:00';
+const DEFAULT_FLOWER_OFF = '07:00';
 const HARVEST_OPENS_DAY = 55;
 const HARVEST_CLOSES_DAY = 65;
-
-// lightsOn / lightsOff are 24h hours.
-const WEEKS = [
-  { phase: 'Seedling', dimmer: 25, ppfd: 200, on: 18, off: 12, hrs: 18, height: 24, notes: 'Keep humidity 65–70%; water lightly around the stem' },
-  { phase: 'Seedling', dimmer: 30, ppfd: 250, on: 18, off: 12, hrs: 18, height: 24, notes: 'First true leaves; start light feeding if soil is spent' },
-  { phase: 'Early veg', dimmer: 40, ppfd: 350, on: 18, off: 12, hrs: 18, height: 20, notes: '' },
-  { phase: 'Early veg', dimmer: 45, ppfd: 400, on: 18, off: 12, hrs: 18, height: 20, notes: 'Top or start LST at 5–6 nodes' },
-  { phase: 'Early veg', dimmer: 50, ppfd: 450, on: 18, off: 12, hrs: 18, height: 18, notes: '' },
-  { phase: 'Late veg', dimmer: 55, ppfd: 500, on: 18, off: 12, hrs: 18, height: 18, notes: 'Up-pot to final containers if not already' },
-  { phase: 'Late veg', dimmer: 60, ppfd: 550, on: 18, off: 12, hrs: 18, height: 16, notes: 'Spread canopy evenly (scrog/LST)' },
-  { phase: 'Late veg', dimmer: 65, ppfd: 600, on: 18, off: 12, hrs: 18, height: 16, notes: 'Flip now instead if plants are already 24"+ tall' },
-  { phase: 'Late veg', dimmer: 70, ppfd: 600, on: 18, off: 12, hrs: 18, height: 14, notes: 'Lollipop lower third; flip at end of week. Target 20–28" tall' },
-  { phase: 'Flower (stretch)', dimmer: 75, ppfd: 650, on: 19, off: 7, hrs: 12, height: 14, notes: '12/12 starts. Expect 1.5–2x stretch; supercrop tall tops' },
-  { phase: 'Flower (stretch)', dimmer: 80, ppfd: 700, on: 19, off: 7, hrs: 12, height: 14, notes: '' },
-  { phase: 'Flower', dimmer: 90, ppfd: 800, on: 19, off: 7, hrs: 12, height: 12, notes: 'Day 21 defoliation' },
-  { phase: 'Flower', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: '' },
-  { phase: 'Flower', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: 'Keep RH around 45–50%' },
-  { phase: 'Flower', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: '' },
-  { phase: 'Flower', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: 'Bleaching or foxtailing at the tops: drop 10% or raise' },
-  { phase: 'Flower', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: 'Start checking trichomes around day 50' },
-  { phase: 'Harvest window', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: 'Day 55+: harvest when mostly cloudy with some amber' },
-  { phase: 'Harvest window', dimmer: 100, ppfd: 850, on: 19, off: 7, hrs: 12, height: 12, notes: 'Harvest by day 65' },
-];
+const VEG_WEEK_OPTIONS = Array.from(
+  { length: MAX_VEG_WEEKS - MIN_VEG_WEEKS + 1 }, (_, i) => MIN_VEG_WEEKS + i);
 
 const PHASE_CLASS = {
   Seedling: 'seedling',
@@ -70,68 +56,92 @@ const fmtDate = (d) =>
   d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
     .replace(/^(\w+),/, '$1');
 
-function fmtHour(h) {
-  const suffix = h >= 12 ? 'PM' : 'AM';
-  const hr = h % 12 === 0 ? 12 : h % 12;
-  return `${hr}:00 ${suffix}`;
-}
-
 // --- persistence -----------------------------------------------------------
 // Same approach as the infusion calculator: localStorage, per browser.
 
-function readSaved() {
+function readSaved(key) {
   try {
-    return localStorage.getItem(STORAGE_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function save(value) {
+function save(key, value) {
   try {
-    localStorage.setItem(STORAGE_KEY, value);
+    localStorage.setItem(key, value);
   } catch {
     /* ignore quota / private-mode errors */
   }
 }
 
 function initialDate() {
-  const saved = readSaved();
+  const saved = readSaved(STORAGE_KEY);
   return parseIso(saved) ? saved : toIso(new Date());
+}
+
+function initialVegWeeks() {
+  const saved = Number(readSaved(VEG_WEEKS_KEY));
+  return isVegWeeks(saved) ? saved : DEFAULT_VEG_WEEKS;
+}
+
+function initialTime(key, fallback) {
+  const saved = readSaved(key);
+  return parseTime(saved) === null ? fallback : saved;
 }
 
 // ---------------------------------------------------------------------------
 
 export default function GrowSchedule() {
   const [popped, setPopped] = useState(initialDate);
+  const [vegWeeks, setVegWeeks] = useState(initialVegWeeks);
+  const [vegOff, setVegOff] = useState(() => initialTime(VEG_OFF_KEY, DEFAULT_VEG_OFF));
+  const [flowerOff, setFlowerOff] = useState(() => initialTime(FLOWER_OFF_KEY, DEFAULT_FLOWER_OFF));
 
   const onDateChange = (e) => {
     const v = e.target.value;
     setPopped(v);
     // Only remember a complete, real date; a half-typed one stays on screen.
-    if (parseIso(v)) save(v);
+    if (parseIso(v)) save(STORAGE_KEY, v);
   };
 
   const resetToToday = () => {
     const today = toIso(new Date());
     setPopped(today);
-    save(today);
+    save(STORAGE_KEY, today);
+  };
+
+  const onVegWeeksChange = (e) => {
+    const n = Number(e.target.value);
+    setVegWeeks(n);
+    save(VEG_WEEKS_KEY, String(n));
+  };
+
+  const onTimeChange = (key, setTime) => (e) => {
+    const v = e.target.value;
+    setTime(v);
+    if (parseTime(v) !== null) save(key, v);
   };
 
   const plan = useMemo(() => {
     const start = parseIso(popped);
     if (!start) return null;
-    const flip = addDays(start, VEG_WEEKS * 7);
+    const flip = addDays(start, vegWeeks * 7);
     const today = new Date();
     const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const elapsed = daysBetween(start, todayMid);
     const currentWeek = elapsed >= 0 ? Math.floor(elapsed / 7) + 1 : null;
 
-    const rows = WEEKS.map((w, i) => {
+    const offVeg = parseTime(vegOff);
+    const offFlower = parseTime(flowerOff);
+
+    const rows = buildWeeks(vegWeeks).map((w, i) => {
       const week = i + 1;
       let flowerDays = '';
-      if (week > VEG_WEEKS) {
-        const first = (week - VEG_WEEKS - 1) * 7 + 1;
+      const flowering = week > vegWeeks;
+      const off = flowering ? offFlower : offVeg;
+      if (flowering) {
+        const first = (week - vegWeeks - 1) * 7 + 1;
         const last = Math.min(first + 6, HARVEST_CLOSES_DAY);
         flowerDays = `${first}–${last}`;
       }
@@ -141,6 +151,8 @@ export default function GrowSchedule() {
         weekOf: addDays(start, 7 * i),
         dli: Math.round(w.ppfd * w.hrs * 0.0036 * 10) / 10,
         flowerDays,
+        on: off === null ? '—' : fmtTime(lightsOnAt(off, w.hrs)),
+        off: off === null ? '—' : fmtTime(off),
       };
     });
 
@@ -149,9 +161,9 @@ export default function GrowSchedule() {
       opens: addDays(flip, HARVEST_OPENS_DAY - 1),
       closes: addDays(flip, HARVEST_CLOSES_DAY - 1),
       rows,
-      currentWeek: currentWeek && currentWeek <= WEEKS.length ? currentWeek : null,
+      currentWeek: currentWeek && currentWeek <= rows.length ? currentWeek : null,
     };
-  }, [popped]);
+  }, [popped, vegWeeks, vegOff, flowerOff]);
 
   return (
     <>
@@ -164,10 +176,11 @@ export default function GrowSchedule() {
       </div>
 
       <p className="muted" style={{ maxWidth: 680 }}>
-        A week-by-week light plan for a photoperiod grow: 9 weeks of veg, then 12/12 with a
-        harvest window between flower day {HARVEST_OPENS_DAY} and {HARVEST_CLOSES_DAY}. Set the
-        day your seeds popped and every other date follows. The date is remembered in this
-        browser.
+        A week-by-week light plan for a photoperiod grow: {vegWeeks} weeks before the flip,
+        seedling weeks included, then 12/12 with a harvest window between flower day{' '}
+        {HARVEST_OPENS_DAY} and {HARVEST_CLOSES_DAY}. Set when the lights go off and the lights-on
+        time is worked out for {VEG_LIGHT_HOURS} hours of light in veg and {FLOWER_LIGHT_HOURS} in
+        flower. Your settings are remembered in this browser.
       </p>
 
       <div className="grid grid-4 mt-6">
@@ -181,7 +194,41 @@ export default function GrowSchedule() {
             aria-label="Seeds popped"
           />
         </div>
-        <Milestone label={`Flip to 12/12 (after ${VEG_WEEKS}-wk veg)`} date={plan?.flip} />
+        <div className="stat">
+          <div className="stat-label">Veg weeks</div>
+          <select
+            className="schedule-date-input"
+            value={vegWeeks}
+            onChange={onVegWeeksChange}
+            aria-label="Veg weeks"
+          >
+            {VEG_WEEK_OPTIONS.map((n) => <option key={n} value={n}>{n} weeks</option>)}
+          </select>
+        </div>
+        <div className="stat">
+          <div className="stat-label">Veg lights off</div>
+          <input
+            type="time"
+            className="schedule-date-input"
+            value={vegOff}
+            onChange={onTimeChange(VEG_OFF_KEY, setVegOff)}
+            aria-label="Veg lights off"
+          />
+        </div>
+        <div className="stat">
+          <div className="stat-label">Flower lights off</div>
+          <input
+            type="time"
+            className="schedule-date-input"
+            value={flowerOff}
+            onChange={onTimeChange(FLOWER_OFF_KEY, setFlowerOff)}
+            aria-label="Flower lights off"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-3 mt-6">
+        <Milestone label={`Flip to 12/12 (after ${vegWeeks}-wk veg)`} date={plan?.flip} />
         <Milestone label={`Harvest opens (flower day ${HARVEST_OPENS_DAY})`} date={plan?.opens} />
         <Milestone label={`Harvest closes (flower day ${HARVEST_CLOSES_DAY})`} date={plan?.closes} />
       </div>
@@ -223,8 +270,8 @@ export default function GrowSchedule() {
                   </td>
                   <td className="num">{r.dimmer}%</td>
                   <td className="num">{r.ppfd}</td>
-                  <td className="num nowrap">{fmtHour(r.on)}</td>
-                  <td className="num nowrap">{fmtHour(r.off)}</td>
+                  <td className="num nowrap">{r.on}</td>
+                  <td className="num nowrap">{r.off}</td>
                   <td className="num">{r.hrs}</td>
                   <td className="num">{r.height}</td>
                   <td className="num">{r.dli}</td>
